@@ -113,6 +113,10 @@ The pictures above are the samples the gallery and the store show too: a made-up
 
 ## Develop
 
+Standalone, `npm install` here is enough. Next to a Kiosko checkout with `npm run dev:link`
+(as the CI does), Kiosko's install doesn't fetch this plugin's own dependency: run
+`npm install --no-save read-excel-file@9` in the Kiosko folder once.
+
 ```sh
 npm install
 npm test        # readers, links, the source against recorded files, every widget at many sizes

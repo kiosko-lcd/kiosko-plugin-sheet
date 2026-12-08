@@ -34,6 +34,12 @@ jobs:
         working-directory: kiosko
       - run: npm run dev:link
         working-directory: kiosko
+      # The .xlsx reader is the one dependency Kiosko doesn't provide: install
+      # it next to Kiosko's packages, at the version this plugin asks for.
+      - name: Install read-excel-file
+        working-directory: kiosko
+        shell: bash
+        run: npm install --no-save --no-audit --no-fund "read-excel-file@$(node -p "require('../kiosko-plugins/${{ github.event.repository.name }}/package.json').devDependencies['read-excel-file']")"
       - run: npm run check
       - run: npm test
       - run: npm run build
