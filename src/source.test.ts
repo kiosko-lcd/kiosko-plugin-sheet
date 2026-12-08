@@ -40,7 +40,7 @@ test('a Google Sheet by its address: asks the CSV export once, as Kiosko, and re
   assert.equal(s.columns[0], 'Student Name');
   assert.equal(s.rows.length, 30);
   assert.equal(s.from, 'docs.google.com');
-  assert.equal(s.at, now);
+  assert.equal('at' in s, false, 'no time of reading: the same sheet is the same data');
   assert.equal(s.decimal, '.');
 });
 
@@ -63,6 +63,83 @@ test('a sheet that is not shared answers a sign-in page: said plainly, without t
     assert.ok(!err.message.includes(ID), 'no sheet id in the message');
     return true;
   });
+});
+
+test('an .xlsx link that sends a web page (Dropbox ?dl=0, OneDrive, a sheet not shared): the same plain words, not a table of HTML', async () => {
+  const page = '<!DOCTYPE html>\n<html lang="en"><head><title>book.xlsx | Dropbox</title></head><body><table><tr><td>Sign in</td></tr></table></body></html>';
+  recorded(() => new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+  await assert.rejects(readSheet(opts({ url: 'https://www.dropbox.com/scl/fi/secret-777/book.xlsx?dl=0' }), now, 'en'), (err: Error) => {
+    assert.match(err.message, /^www\.dropbox\.com answered a web page, not the sheet/);
+    assert.ok(!err.message.includes('secret-777'));
+    return true;
+  });
+  // A file on disk that is a saved page.
+  const dir = mkdtempSync(join(tmpdir(), 'kiosko-sheet-'));
+  try {
+    writeFileSync(join(dir, 'saved.csv'), '<html><body>…</body></html>');
+    await assert.rejects(readSheet(opts({ from: 'file', path: join(dir, 'saved.csv') }), now, 'en'), /saved\.csv is a web page, not a sheet/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an .xlsx link: asked again with its ETag and Last-Modified, a 304 reads nothing, the same sheet is the same data', async () => {
+  const seen: Record<string, string>[] = [];
+  let changed = false;
+  useFetch((async (_input: string, init?: RequestInit) => {
+    const h = Object.fromEntries(new Headers(init?.headers).entries());
+    seen.push(h);
+    if (!changed && h['if-none-match'] === '"v1"') return new Response(null, { status: 304 });
+    return new Response(fixture('owid-europe.xlsx'), { headers: { etag: changed ? '"v2"' : '"v1"', 'last-modified': 'Mon, 07 Dec 2026 10:00:00 GMT' } });
+  }) as unknown as typeof fetch);
+  const url = 'https://files.example.org/conditional/book.xlsx';
+  const a = await readSheet(opts({ url, skipRows: 1 }), now, 'en');
+  const b = await readSheet(opts({ url, skipRows: 1 }), now + 300_000, 'en');
+  assert.equal(seen[0]!['if-none-match'], undefined);
+  assert.equal(seen[1]!['if-none-match'], '"v1"');
+  assert.equal(seen[1]!['if-modified-since'], 'Mon, 07 Dec 2026 10:00:00 GMT');
+  assert.equal(b.rows, a.rows, 'not read again');
+  assert.equal(JSON.stringify(b), JSON.stringify(a));
+  // Another tab of the same link is its own.
+  await readSheet(opts({ url, sheet: 'Summary' }), now, 'en');
+  assert.equal(seen[2]!['if-none-match'], undefined);
+  changed = true;
+  const c = await readSheet(opts({ url, skipRows: 1 }), now + 600_000, 'en');
+  assert.notEqual(c.rows, a.rows);
+});
+
+test('an .xlsx link bigger than 8 MB stops reading at 8 MB, even without a Content-Length', async () => {
+  let pulled = 0;
+  useFetch((async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        if (pulled > 40) c.close();
+        else c.enqueue(chunk);
+      },
+    });
+    return new Response(body);
+  }) as unknown as typeof fetch);
+  await assert.rejects(readSheet(opts({ url: 'https://files.example.org/huge/book.xlsx' }), now, 'en'), /larger than 8 MB/);
+  assert.ok(pulled <= 10, `read ${pulled} MB`);
+});
+
+test('~ in a file’s path is the home folder on every system (the SDK’s expandPath)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'kiosko-home-'));
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  try {
+    copyFileSync(new URL('./fixtures/google-class-data.csv', import.meta.url), join(home, 'class.csv'));
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    const s = await readSheet(opts({ from: 'file', path: '~/class.csv' }), now, 'en');
+    assert.equal(s.rows.length, 30);
+  } finally {
+    process.env.HOME = before.HOME;
+    if (before.USERPROFILE === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = before.USERPROFILE;
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('a link to nothing, or to a sheet not shared: what to check', async () => {

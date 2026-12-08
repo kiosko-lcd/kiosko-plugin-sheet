@@ -5,7 +5,7 @@
  * a file on this computer (read again only when it changes).
  */
 import { readFile, stat } from 'node:fs/promises';
-import { createHttp, defineSource, HttpError, retryAtOf, t, type HttpClient } from '@kiosko/sdk';
+import { createHttp, defineSource, expandPath, HttpError, retryAtOf, t, type HttpClient } from '@kiosko/sdk';
 import { L } from './i18n.ts';
 import { dataUrl, looksXlsx, shownLink } from './links.ts';
 import { letters, parseCsv, toTable, type Table } from './table.ts';
@@ -18,9 +18,11 @@ export const TABLE = 'sheet/table';
 /** The largest download or file read: a sheet for a panel is far smaller. */
 export const MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * The sheet as the widgets get it. No time of reading: a read that finds the
+ * same sheet gives the same data, and nothing is painted again.
+ */
 export interface SheetData extends Table {
-  /** When it was read. */
-  at: number;
   /** Where from, for the corner: `docs.google.com`, `ventas.xlsx`. */
   from: string;
   /** The sheet's numbers write decimals with this mark (the option, or the language's). */
@@ -98,40 +100,103 @@ let fetchBytes: typeof fetch = (...a) => fetch(...a);
 /** Hosts that asked us to wait (429, 503), for the .xlsx downloads (createHttp keeps its own). */
 const resting = new Map<string, number>();
 
-/** An .xlsx from the web, as bytes, at most `MAX_BYTES`. */
-async function getBytes(url: string, now: number, signal?: AbortSignal): Promise<Uint8Array> {
+/** The validators of an answer (ETag, Last-Modified), to ask next time only whether it changed. */
+interface Validators {
+  etag?: string;
+  modified?: string;
+}
+
+/** The body of `res`, or an error as soon as it passes `max` bytes (without reading the rest). */
+async function limitedBytes(res: Response, max: number, tooBig: () => Error): Promise<Uint8Array> {
+  if (!res.body) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    if (all.byteLength > max) throw tooBig();
+    return all;
+  }
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
+}
+
+/** An .xlsx from the web, as bytes, at most `MAX_BYTES`; null when it hasn't changed since `kept` (304). */
+async function getBytes(url: string, now: number, signal: AbortSignal | undefined, kept: Validators | undefined): Promise<(Validators & { bytes: Uint8Array }) | null> {
   const host = shownLink(url);
   const until = resting.get(host);
   if (until && until > now) throw new HttpError(`${host} asked to wait until ${new Date(until).toISOString()}`, { status: 429, url, retryAt: until });
-  const res = await fetchBytes(url, { headers: { 'User-Agent': USER_AGENT }, ...(signal ? { signal } : {}) });
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
+  if (kept?.etag) headers['If-None-Match'] = kept.etag;
+  if (kept?.modified) headers['If-Modified-Since'] = kept.modified;
+  const res = await fetchBytes(url, { headers, ...(signal ? { signal } : {}) });
+  if (res.status === 304 && kept) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
   if (res.status === 429 || res.status === 503) {
     const at = retryAtOf(res.headers, now) ?? now + 5 * 60_000;
     resting.set(host, at);
     throw new HttpError(`HTTP ${res.status} from ${host}: rate-limited until ${new Date(at).toISOString()}`, { status: res.status, url, retryAt: at });
   }
   if (!res.ok) throw new HttpError(`HTTP ${res.status} from ${host}`, { status: res.status, url });
-  const length = Number(res.headers.get('content-length') ?? 0);
-  if (length > MAX_BYTES) throw new HttpError(`${host}: the file is larger than ${MAX_BYTES >> 20} MB`, { status: res.status, url });
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.byteLength > MAX_BYTES) throw new HttpError(`${host}: the file is larger than ${MAX_BYTES >> 20} MB`, { status: res.status, url });
-  return buf;
+  const tooBig = () => new HttpError(`${host}: the file is larger than ${MAX_BYTES >> 20} MB`, { status: res.status, url });
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw tooBig();
+  }
+  const bytes = await limitedBytes(res, MAX_BYTES, tooBig);
+  const etag = res.headers.get('etag') ?? undefined;
+  const modified = res.headers.get('last-modified') ?? undefined;
+  return { bytes, ...(etag ? { etag } : {}), ...(modified ? { modified } : {}) };
+}
+
+/** Sheets kept at most of each kind (several profiles, files chosen and changed): the least recently read go first. */
+const KEEP = 16;
+function remember<V>(m: Map<string, V>, key: string, value: V): void {
+  m.delete(key);
+  m.set(key, value);
+  while (m.size > KEEP) m.delete(m.keys().next().value!);
 }
 
 /** A local file's last read, by path: read again only when its size or time changes. */
 const files = new Map<string, { key: string; table: Table }>();
+/** An .xlsx link's last read, by link, tab and rows skipped: asked again only whether it changed. */
+const remote = new Map<string, Validators & { table: Table }>();
 
-const expand = (p: string) => (p.startsWith('~/') ? `${process.env.HOME ?? ''}${p.slice(1)}` : p);
+/** A web page (a sign-in page, a file host's page about the file) instead of the data. */
+export const isWebPage = (text: string) => /^\s*(?:<!--[\s\S]*?-->\s*)?<(?:!doctype\s+html|html|head|body)\b/i.test(text.slice(0, 1024));
 
-async function fromBytes(bytes: Uint8Array, o: SourceOptions): Promise<Table> {
+/** The words when a link sends a web page instead of the sheet. */
+const webPageError = (from: string) => new Error(`${from} answered a web page, not the sheet: is it shared with “anyone with the link”, or published? (A Dropbox or OneDrive link must be its download link.)`);
+
+/** Bytes to a table: an .xlsx, or else CSV text. `page`: the error for a web page instead. */
+async function fromBytes(bytes: Uint8Array, o: SourceOptions, page: () => Error): Promise<Table> {
   if (isXlsx(bytes)) return toTable(await readXlsx(bytes, o.sheet), o.skipRows);
-  return toTable(parseCsv(new TextDecoder().decode(bytes)), o.skipRows);
+  const text = new TextDecoder().decode(bytes);
+  if (isWebPage(text)) throw page();
+  return toTable(parseCsv(text), o.skipRows);
 }
 
 /** Reads the sheet the options say. Throws with a message that names no secret (the link's host at most). */
 export async function readSheet(o: SourceOptions, now: number, locale: string, signal?: AbortSignal): Promise<SheetData> {
   const decimal = decimalOf(o, locale);
   if (o.from === 'file') {
-    const path = expand(o.path.trim());
+    const path = expandPath(o.path.trim());
     if (!path) throw new Error('no file chosen');
     const name = path.split(/[\\/]/).pop() ?? path;
     const s = await stat(path).catch((err: NodeJS.ErrnoException) => {
@@ -140,21 +205,37 @@ export async function readSheet(o: SourceOptions, now: number, locale: string, s
     if (s.size > MAX_BYTES) throw new Error(`${name}: larger than ${MAX_BYTES >> 20} MB`);
     const key = `${s.size}:${s.mtimeMs}:${o.sheet}:${o.skipRows}`;
     const kept = files.get(path);
-    if (kept?.key === key) return { ...kept.table, at: now, from: name, decimal };
-    const table = await fromBytes(new Uint8Array(await readFile(path, { signal })), o);
-    files.set(path, { key, table });
-    return { ...table, at: now, from: name, decimal };
+    if (kept?.key === key) {
+      remember(files, path, kept);
+      return { ...kept.table, from: name, decimal };
+    }
+    const table = await fromBytes(new Uint8Array(await readFile(path, { signal })), o, () => new Error(`${name} is a web page, not a sheet`));
+    remember(files, path, { key, table });
+    return { ...table, from: name, decimal };
   }
   const link = o.url.trim();
   if (!link) throw new Error('no link set');
   const url = dataUrl(link);
   const from = shownLink(url);
   try {
-    if (looksXlsx(url)) return { ...(await fromBytes(await getBytes(url, now, signal), o)), at: now, from, decimal };
+    if (looksXlsx(url)) {
+      const key = `${url}\n${o.sheet}\n${o.skipRows}`;
+      const kept = remote.get(key);
+      const got = await getBytes(url, now, signal, kept);
+      if (!got) {
+        remember(remote, key, kept!);
+        return { ...kept!.table, from, decimal };
+      }
+      // A link that sends a web page (a Dropbox or OneDrive page, a sheet not shared): the same words as for a CSV.
+      const table = await fromBytes(got.bytes, o, () => webPageError(from));
+      if (got.etag || got.modified) remember(remote, key, { ...(got.etag ? { etag: got.etag } : {}), ...(got.modified ? { modified: got.modified } : {}), table });
+      else remote.delete(key);
+      return { ...table, from, decimal };
+    }
     const r = await http.text(url, { maxBytes: MAX_BYTES, ...(signal ? { signal } : {}) });
     // A Google Sheet not shared, or a sign-in page instead of the data.
-    if (/^\s*<(!doctype|html)/i.test(r.data.slice(0, 200))) throw new Error(`${from} answered a web page, not the sheet: is it shared with “anyone with the link”, or published?`);
-    return { ...toTable(parseCsv(r.data), o.skipRows), at: now, from, decimal };
+    if (isWebPage(r.data)) throw webPageError(from);
+    return { ...toTable(parseCsv(r.data), o.skipRows), from, decimal };
   } catch (err) {
     // Not there, or not for everyone: what to check, in plain words.
     if (err instanceof HttpError && [401, 403, 404].includes(err.status) && err.retryAt === undefined) {

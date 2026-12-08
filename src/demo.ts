@@ -26,8 +26,8 @@ const TEAMS: [string, number, number, number][] = [
 /** A column of the sample, named in the screen's language. */
 export const demoColumn = (key: keyof typeof DEMO_COLUMNS, locale: string) => pick(DEMO_COLUMNS[key], langOf(locale));
 
-export function demoTable(now: number, locale: string): SheetData {
+export function demoTable(_now: number, locale: string): SheetData {
   const columns = (['team', 'km', 'raised', 'runners'] as const).map((k) => demoColumn(k, locale));
   const rows = TEAMS.map(([t, km, raised, n]) => [t, km, raised, n]);
-  return { columns, rows, cut: 0, cells: [columns, ...rows], at: now, from: 'charity-run.xlsx', decimal: '.' };
+  return { columns, rows, cut: 0, cells: [columns, ...rows], from: 'charity-run.xlsx', decimal: '.' };
 }

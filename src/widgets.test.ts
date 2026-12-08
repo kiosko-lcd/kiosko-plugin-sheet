@@ -14,7 +14,7 @@ import { readXlsx } from './xlsx.ts';
 
 const now = Date.UTC(2026, 11, 9, 10, 47);
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
-const sheet = (csv: string, decimal: '.' | ',' = '.'): SheetData => ({ ...toTable(parseCsv(csv)), at: now, from: 'test.csv', decimal });
+const sheet = (csv: string, decimal: '.' | ',' = '.'): SheetData => ({ ...toTable(parseCsv(csv)), from: 'test.csv', decimal });
 const owid = sheet(fixture('owid-renewables.csv'));
 const demo = demoTable(now, 'en');
 type GoalOpts = Parameters<typeof goalValue>[1];
@@ -114,7 +114,7 @@ test('a real table: the OWID CSV, years as written and long decimals rounded', (
 });
 
 test('on a wide bar the rows go in blocks side by side, each with its column names, the text bigger', async () => {
-  const eu: SheetData = { ...toTable(await readXlsx(new Uint8Array(readFileSync(new URL('./fixtures/owid-europe.xlsx', import.meta.url)))), 1), at: now, from: 'x.xlsx', decimal: '.' };
+  const eu: SheetData = { ...toTable(await readXlsx(new Uint8Array(readFileSync(new URL('./fixtures/owid-europe.xlsx', import.meta.url)))), 1), from: 'x.xlsx', decimal: '.' };
   const options = { columns: ['Country', 'Year', 'Renewables %'], sortBy: 'Renewables %' };
   const bar = renderWidget(table, { now, size: { w: 1904, h: 446 }, locale: 'de', sources: { [TABLE]: eu }, options });
   assert.equal(bar.outside, 0);
@@ -132,7 +132,7 @@ test('on a wide bar the rows go in blocks side by side, each with its column nam
 
 test('nothing to show: an empty tile (no sheet yet), or “no rows”', () => {
   for (const w of plugin.widgets ?? []) assert.equal(w.empty?.({ sources: {}, options: w.options!.default, now } as never), true, w.id);
-  const blank: SheetData = { columns: ['A'], rows: [], cut: 0, cells: [], at: now, from: 'x', decimal: '.' };
+  const blank: SheetData = { columns: ['A'], rows: [], cut: 0, cells: [], from: 'x', decimal: '.' };
   assert.equal(table.empty?.({ sources: { [TABLE]: blank }, options: table.options!.default, now } as never), true);
   const r = renderWidget(ranking, { now, sources: { [TABLE]: blank }, demo: false });
   assert.equal(r.error, undefined);
@@ -167,4 +167,17 @@ test('every widget, at every size and language, with the demo and with real data
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test('a cell past the part kept says so, instead of "no number"; a label column with numbers in it is not the value', () => {
+  const s = sheet('Room,Booked\nAula 3,12\nAula 7,30\n');
+  assert.deepEqual(goalValue(s, goalOpts({ cell: 'B2000' })), { label: 'B2000', missing: { where: 'B2000', outside: true } });
+  assert.deepEqual(goalValue(s, goalOpts({ column: 'Booked', goalCell: 'BZ1' })).missing, { where: 'BZ1', outside: true });
+  const r = renderWidget(goal, { now, locale: 'es', size: { w: 1200, h: 300 }, sources: { [TABLE]: s }, options: { cell: 'B2000' } });
+  assert.ok(r.texts.includes('B2000: solo se leen las celdas de A1 a BH1000'), r.texts.join(' | '));
+  // "Aula 3" is a name: the value is the bookings, ranked by room.
+  assert.equal(goalValue(s, goalOpts({})).value, 30);
+  assert.deepEqual(ranked(s, { labelColumn: '', valueColumn: '', order: 'desc' }), [{ name: 'Aula 7', value: 30 }, { name: 'Aula 3', value: 12 }]);
+  // Worked out once for the same sheet and options.
+  assert.equal(ranked(s, { labelColumn: '', valueColumn: '', order: 'desc' }), ranked(s, { labelColumn: '', valueColumn: '', order: 'desc' }));
 });
