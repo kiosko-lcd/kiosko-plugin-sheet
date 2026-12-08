@@ -27,7 +27,7 @@ The sheet is set once in **Settings → Data sources → Sheet**, and every widg
 
 Either link is as good as a password: whoever has it can read the sheet. The option is a secret, as Kiosko keeps passwords and tokens, and the plugin's messages name only the host.
 
-**A file on the web**: the link of a `.csv` or `.xlsx` (a download link, not a page that shows it).
+**A file on the web**: the link of a `.csv` or `.xlsx` (a download link, not a page that shows it: Dropbox's ends in `?dl=1`, not `?dl=0`). A link that answers a web page says so on the tile instead of painting the page.
 
 **A file on this computer**: **Where the sheet is → A file on this computer**, and its path in **File** (`~/Documents/sales.xlsx`). It is read again only when it changes: save it in Excel or LibreOffice and the panel follows.
 
@@ -40,13 +40,13 @@ Either link is as good as a password: whoever has it can read the sheet. The opt
 | Rows above the column names | A title or notes at the top of the sheet: how many rows to skip. 0 by default. |
 | Decimals written with | For numbers written as text in a CSV, where `1,234` could be a thousand or one point two: as in Kiosko's language (default), a point or a comma. |
 
-The first row (after the ones skipped) names the columns; widgets pick columns by that name or by their letter (`C`). Numbers are read the way people write them: `1,234.5`, `1.234,5`, `1 234,5`, `12%`, `$3,400`, `7,50 €`, `(3)` for −3. An `.xlsx` saved by Excel, LibreOffice or Google keeps the results of its formulas, and those are what is read.
+The first row (after the ones skipped) names the columns; widgets pick columns by that name or by their letter (`C`). Numbers are read the way people write them: `1,234.5`, `1.234,5`, `1 234,5`, `12%`, `$3,400`, `7,50 €`, `EUR 12`, `12 kg`, `(3)` for −3. Only a currency, `%` or a unit goes with the number: `Aula 3`, `Jan 2025` or `ID-123` are names, not numbers, so a column of them is never taken for the numbers. An `.xlsx` saved by Excel, LibreOffice or Google keeps the results of its formulas, and those are what is read.
 
 ## What it does on your machine
 
-- **Internet**: only the link you type, and only while one of its widgets is on a screen: once every 5 minutes (you can set it in Settings → Data sources, not under 30 seconds). Every widget showing the same sheet shares that one read. Nothing about you is sent: the requests name the plugin and Kiosko. If the host answers 429 or 503, it waits as long as asked.
+- **Internet**: only the link you type, and only while one of its widgets is on a screen: once every 5 minutes (you can set it in Settings → Data sources, not under 30 seconds). Every widget showing the same sheet shares that one read. Nothing about you is sent: the requests name the plugin and Kiosko. A read asks only whether the sheet changed (ETag, Last-Modified) when the host says how; the same sheet doesn't paint the tiles again. If the host answers 429 or 503, it waits as long as asked.
 - **Files**: only the file you choose, read again when its size or time changes. Nothing is written to disk.
-- **Memory**: the sheet stays in memory while a widget shows it, at most 5,000 rows and 60 columns (the rest is counted, as "+N more"). A download or a file is read up to 8 MB.
+- **Memory**: the sheet stays in memory while a widget shows it, at most 5,000 rows and 60 columns (the rest is counted, as "+N more"), and the cells A1 to BH1000 for cells by name. A download or a file is read up to 8 MB: past that it stops reading. The last 16 sheets read are kept (several profiles), the oldest forgotten first.
 
 ## Widgets
 
@@ -58,7 +58,7 @@ One number of the sheet, big: **a cell** (`B2`: a total the sheet works out) or,
 
 | Option | |
 |---|---|
-| Cell | A cell by its name (`B2`). Empty: a value of the column below. |
+| Cell | A cell by its name (`B2`), from A1 to BH1000; one past that says so on the tile. Empty: a value of the column below. |
 | Column | By name or letter. Empty: the first column with numbers. |
 | Which value of it | The last one, the first one, the sum, the average, the largest, the smallest, how many rows have one. |
 | Goal | A number (0: none). |

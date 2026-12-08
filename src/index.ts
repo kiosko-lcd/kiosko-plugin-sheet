@@ -33,7 +33,7 @@ export default definePlugin({
   homepage: 'https://github.com/kiosko-lcd/kiosko-plugin-sheet#readme',
   repository: 'https://github.com/kiosko-lcd/kiosko-plugin-sheet',
   icon: 'sheet',
-  sdk: '^0.2.0',
+  sdk: '^0.2.12',
   platforms: ['linux', 'darwin', 'win32'],
   languages: LANGUAGES,
   // The link the user types (Google Sheets, a file on the web) and the file the user picks: nothing else.
