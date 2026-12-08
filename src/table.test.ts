@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cellAt, cellRef, columnIndex, delimiterOf, findColumn, firstNumberColumn, firstTextColumn, letters, parseCsv, toNumber, toTable, MAX_ROWS } from './table.ts';
+import { cellAt, cellKept, cellRef, columnIndex, delimiterOf, findColumn, firstNumberColumn, firstTextColumn, LAST_CELL, letters, parseCsv, toNumber, toTable, MAX_ROWS } from './table.ts';
 import { readXlsx, isXlsx } from './xlsx.ts';
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
@@ -54,6 +54,49 @@ test('numbers as people write them', () => {
   ];
   for (const [v, d, want] of cases) assert.equal(toNumber(v, d), want, `${v} (${d})`);
   for (const v of ['4. Senior', 'CA', '', '  ', '1,23,4', '12 apples', '2024-05-01', 'v1.2.3', '.', null, true]) assert.equal(toNumber(v as never), undefined, String(v));
+});
+
+test('only currencies, % and units go around a number: labels with a number in them stay texts', () => {
+  const cases: [string, '.' | ',', number | undefined][] = [
+    ['Aula 3', '.', undefined],
+    ['Jan 2025', '.', undefined],
+    ['ID-123', '.', undefined],
+    ['Q1 2026', '.', undefined],
+    ['Room 12b', '.', undefined],
+    ['Team 7', ',', undefined],
+    ['3 Aulas', '.', undefined],
+    ['3M', '.', undefined],
+    ['US$ 3,400', '.', 3400],
+    ['R$ 12,50', ',', 12.5],
+    ['EUR 12', '.', 12],
+    ['12 eur', '.', 12],
+    ['-12 €', ',', -12],
+    ['£7.5', '.', 7.5],
+    ['¥1,200', '.', 1200],
+    ['12 kg', ',', 12],
+    ['3,5 h', ',', 3.5],
+    ['21,5 ºC', ',', 21.5],
+    ['8 kWh', '.', 8],
+    ['40 uds.', ',', 40],
+    ['2‰', '.', 2],
+  ];
+  for (const [v, d, want] of cases) assert.equal(toNumber(v, d), want, `${v} (${d})`);
+  // A column of such labels is not taken for the numbers, and a ranking names its rows by it.
+  const t = toTable(parseCsv('Room,Booked\nAula 3,12\nAula 7,30\nJan 2025,4\n'));
+  assert.equal(firstNumberColumn(t, '.'), 1);
+  assert.equal(firstTextColumn(t, '.'), 0);
+});
+
+test('cells A1 to BH1000 are kept, past Z and past row 100', () => {
+  const raw = Array.from({ length: 1_200 }, (_, r) => Array.from({ length: 70 }, (_, c) => `${letters(c)}${r + 1}`));
+  const t = toTable(raw);
+  assert.equal(LAST_CELL, 'BH1000');
+  assert.equal(cellAt(t, 'AA5'), 'AA5');
+  assert.equal(cellAt(t, 'B150'), 'B150');
+  assert.equal(cellAt(t, 'BH1000'), 'BH1000');
+  assert.equal(cellAt(t, 'BI1'), undefined);
+  assert.equal(cellAt(t, 'A1001'), undefined);
+  assert.deepEqual(['A1', 'BH1000', 'BI1', 'A1001', 'A0', 'nope'].map(cellKept), [true, true, false, false, false, false]);
 });
 
 test('cells named like a spreadsheet does', () => {

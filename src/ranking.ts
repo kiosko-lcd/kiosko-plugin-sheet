@@ -27,8 +27,20 @@ export interface Ranked {
   value: number;
 }
 
+/** Rankings worked out, by sheet (a new read is a new object) and options: `empty` and `render` ask for the same. */
+const worked = new WeakMap<SheetData, Map<string, Ranked[]>>();
+
 /** The rows with a number, ranked. Same names (two rows of one person) add up. */
 export function ranked(s: SheetData, o: Pick<Opts, 'labelColumn' | 'valueColumn' | 'order'>): Ranked[] {
+  const key = JSON.stringify([o.labelColumn, o.valueColumn, o.order]);
+  let byOptions = worked.get(s);
+  if (!byOptions) worked.set(s, (byOptions = new Map()));
+  let r = byOptions.get(key);
+  if (!r) byOptions.set(key, (r = rank(s, o)));
+  return r;
+}
+
+function rank(s: SheetData, o: Pick<Opts, 'labelColumn' | 'valueColumn' | 'order'>): Ranked[] {
   const vc = o.valueColumn.trim() ? findColumn(s, o.valueColumn) : firstNumberColumn(s, s.decimal);
   const lc = o.labelColumn.trim() ? findColumn(s, o.labelColumn) : firstTextColumn(s, s.decimal);
   if (vc < 0) return [];

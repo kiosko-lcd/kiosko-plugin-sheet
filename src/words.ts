@@ -9,6 +9,7 @@ export const W = {
   over: L('{n} over', '{n} de más', '{n} darüber', '超出 {n}', '超出 {n}'),
   limit: L('limit {goal}', 'límite {goal}', 'Limit {goal}', '上限 {goal}', '上限 {goal}'),
   noNumber: L('No number in {where}', 'Sin número en {where}', 'Keine Zahl in {where}', '{where} 中没有数字', '{where} 中沒有數字'),
+  outside: L('{where}: only cells A1 to {last} are read', '{where}: solo se leen las celdas de A1 a {last}', '{where}: Gelesen werden nur die Zellen A1 bis {last}', '{where}：只读取 A1 到 {last} 的单元格', '{where}：只讀取 A1 到 {last} 的儲存格'),
   noRows: L('The sheet has no rows', 'La hoja no tiene filas', 'Die Tabelle hat keine Zeilen', '表格没有数据行', '試算表沒有資料列'),
   noColumn: L('No column “{name}”', 'No hay columna «{name}»', 'Keine Spalte „{name}“', '没有“{name}”列', '沒有「{name}」欄'),
 };

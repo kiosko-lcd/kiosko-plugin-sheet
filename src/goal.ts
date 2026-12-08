@@ -9,7 +9,7 @@ import { formatNumber, fill, withUnit, type Ctx } from './draw.ts';
 import { L } from './i18n.ts';
 import { demoColumn, demoTable } from './demo.ts';
 import { sheetOf, TABLE, type SheetData } from './source.ts';
-import { cellAt, findColumn, firstNumberColumn, toNumber } from './table.ts';
+import { cellAt, cellKept, cellRef, findColumn, firstNumberColumn, LAST_CELL, toNumber } from './table.ts';
 import { PICKS, W, type Pick } from './words.ts';
 
 export const unitOptions = {
@@ -56,7 +56,8 @@ export interface GoalValue {
   goal?: number;
   label: string;
   /** Why there is no number. */
-  missing?: { where: string };
+  /** Where the number should have been; `outside`: a cell past the part of the sheet kept (A1 to BH1000). */
+  missing?: { where: string; outside?: boolean };
 }
 
 /** The number, its goal and its label, from the sheet and the options. */
@@ -64,6 +65,10 @@ export function goalValue(s: SheetData, o: Opts): GoalValue {
   const goalCell = o.goalCell.trim() ? toNumber(cellAt(s, o.goalCell) ?? null, s.decimal) : undefined;
   const goal = goalCell ?? (o.goal > 0 || o.goal < 0 ? o.goal : undefined);
   const base = { ...(goal !== undefined && goal !== 0 ? { goal } : {}) };
+  // A cell past the part of the sheet kept says so, rather than "no number".
+  for (const ref of [o.cell, o.goalCell].map((c) => c.trim().toUpperCase())) {
+    if (ref && cellRef(ref) && !cellKept(ref)) return { label: o.label.trim() || ref, missing: { where: ref, outside: true } };
+  }
   if (o.cell.trim()) {
     const ref = o.cell.trim().toUpperCase();
     const value = toNumber(cellAt(s, ref) ?? null, s.decimal);
@@ -115,7 +120,7 @@ function drawGoal(g: Graphics, ctx: Ctx, v: GoalValue, o: Opts, box: Box): void 
   const top = box.y + headH + gap;
   const room = box.h - headH - gap - (lineH ? lineH + gap : 0) - (barH ? barH + gap : 0);
   if (v.value === undefined) {
-    const msg = fill(ctx.t(W.noNumber), { where: v.missing?.where ?? '—' });
+    const msg = v.missing?.outside ? fill(ctx.t(W.outside), { where: v.missing.where, last: LAST_CELL }) : fill(ctx.t(W.noNumber), { where: v.missing?.where ?? '—' });
     const f = { size: Math.max(10, Math.min(28, Math.round(room * 0.3))), family: theme.fonts.sans, color: c.inkDim };
     kit.drawTracked(g, kit.truncate(g, msg, box.w, f), box.x, top + room / 2 + f.size * 0.36, f);
     return;

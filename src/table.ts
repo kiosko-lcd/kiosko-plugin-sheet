@@ -17,13 +17,15 @@ export interface Table {
   cells: Cell[][];
 }
 
-/** The part of the sheet kept for cells named like `B2`: a dashboard tab's totals are up there. */
-export const CELL_ROWS = 100;
-export const CELL_COLUMNS = 26;
-
 /** Rows and columns kept at most: a panel shows a few; this is plenty to sum or rank. */
 export const MAX_ROWS = 5_000;
 export const MAX_COLUMNS = 60;
+
+/** The part of the sheet kept for cells named like `B2` (A1 to BH1000): a dashboard tab's totals are up there. */
+export const CELL_ROWS = 1_000;
+export const CELL_COLUMNS = MAX_COLUMNS;
+/** The last cell kept, as the spreadsheet names it. */
+export const LAST_CELL = `${letters(CELL_COLUMNS - 1)}${CELL_ROWS}`;
 
 /** The separator a CSV uses: the one of `,` `;` and tab that its first line has most of, outside quotes. */
 export function delimiterOf(text: string): string {
@@ -97,11 +99,33 @@ export function cellRef(ref: string): { col: number; row: number } | undefined {
   return m ? { col: columnIndex(m[1]!), row: Number(m[2]) } : undefined;
 }
 
+/** Currency codes taken around a number (`EUR 12`, `12 usd`), in any case. */
+const CURRENCY_CODES = new Set('EUR USD GBP CHF JPY CNY RMB HKD TWD MXN ARS CLP COP PEN UYU BRL CAD AUD NZD SEK NOK DKK ISK PLN CZK HUF RON BGN TRY UAH RUB INR KRW SGD ZAR ILS'.split(' '));
+/** Units taken after a number (`12 kg`, `3,5 h`), as written: `M` is not metres (nor millions). */
+const UNITS = new Set(['%', '‰', '°', '°C', '°F', 'º', 'ºC', 'ºF', 'kg', 'g', 't', 'km', 'm', 'cm', 'mm', 'l', 'L', 'ml', 'mL', 'h', 'min', 's', 'ms', 'Wh', 'kWh', 'MWh', 'W', 'kW', 'KB', 'kB', 'MB', 'GB', 'TB', 'pt', 'pts', 'ud', 'uds', 'ud.', 'uds.', 'u', 'u.', 'x']);
+
+/** What can go before a number: a currency sign (with a country's letters stuck to it: `US$`, `R$`) or a currency code. */
+function strippedPrefix(s: string): string {
+  const m = /^(?:[A-Z]{0,3}\p{Sc}|[A-Za-z]{3})(?=[\d+\-\u2212.,])/u.exec(s);
+  if (!m) return s;
+  return /\p{Sc}$/u.test(m[0]) || CURRENCY_CODES.has(m[0].toUpperCase()) ? s.slice(m[0].length) : s;
+}
+
+/** What can go after a number: a currency sign or code, %, or a unit. */
+function strippedSuffix(s: string): string {
+  const m = /(?<=[\d.,])[^\d.,]{1,4}\.?$/.exec(s);
+  if (!m) return s;
+  const w = m[0];
+  return /^\p{Sc}$/u.test(w) || CURRENCY_CODES.has(w.toUpperCase()) || UNITS.has(w) ? s.slice(0, -w.length) : s;
+}
+
 /**
  * A text as a number, the way spreadsheets and people write them: `1234.5`,
  * `1,234.5`, `1.234,5`, `1 234,5`, `12%` (12), `-3`, `(3)` (−3), `€ 7,50`,
- * `7.50 €`. `decimal`: which mark separates decimals when it can't be told
- * (`1,234` is a thousand in English and one point two in Spanish).
+ * `7.50 €`, `US$ 3`, `EUR 12`, `12 kg`. Only currencies, % and units go
+ * around it: `Aula 3`, `Jan 2025` or `ID-123` are texts. `decimal`: which
+ * mark separates decimals when it can't be told (`1,234` is a thousand in
+ * English and one point two in Spanish).
  */
 export function toNumber(v: Cell, decimal: '.' | ',' = '.'): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
@@ -113,8 +137,8 @@ export function toNumber(v: Cell, decimal: '.' | ',' = '.'): number | undefined 
     negative = true;
     s = s.slice(1, -1);
   }
-  // Spaces (also the thin and no-break ones used as thousands), then a currency, unit or % of a few characters on either side.
-  s = s.replace(/[\s\u00a0\u202f'\u2019]/g, '').replace(/^[^\d+\-\u2212.,]{1,4}(?=[\d+\-\u2212.,])/, '').replace(/(?<=[\d.,])[^\d.,]{1,4}$/, '');
+  // Spaces (also the thin and no-break ones used as thousands), then a currency, unit or % on either side.
+  s = strippedSuffix(strippedPrefix(s.replace(/[\s\u00a0\u202f'\u2019]/g, '')));
   if (s.startsWith('-') || s.startsWith('\u2212')) {
     negative = !negative;
     s = s.slice(1);
@@ -209,6 +233,12 @@ export function firstNumberColumn(t: Table, decimal: '.' | ','): number {
 /** The first column with text that is not numbers; -1 if none. */
 export function firstTextColumn(t: Table, decimal: '.' | ','): number {
   return t.columns.findIndex((_, i) => t.rows.some((r) => r[i] !== null && toNumber(r[i]!, decimal) === undefined));
+}
+
+/** Whether a cell named like `B2` is one of those kept (A1 to `LAST_CELL`). */
+export function cellKept(ref: string): boolean {
+  const r = cellRef(ref);
+  return !!r && r.col >= 0 && r.col < CELL_COLUMNS && r.row >= 1 && r.row <= CELL_ROWS;
 }
 
 /** The cell named like `B2` (as the spreadsheet numbers rows: the first is 1), if the sheet has it. */
