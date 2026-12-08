@@ -4,7 +4,7 @@
  * by family member.
  */
 import { defineWidget, drawEmpty, drawMore, listLayout, listOptions, t, type Box, type Graphics } from '@kiosko/sdk';
-import { formatNumber, withUnit, type Ctx } from './draw.ts';
+import { drawFitted, formatNumber, withUnit, type Ctx } from './draw.ts';
 import { columnChoice, unitOptions } from './goal.ts';
 import { orderOption } from './grid.ts';
 import { L } from './i18n.ts';
@@ -80,9 +80,9 @@ function drawRanking(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): vo
     const barH = Math.max(2, Math.round(row.h * 0.12));
     const nameX = row.x + rankW;
     const nameW = row.w - rankW - vw - ts * 0.6;
-    kit.drawTracked(g, String(i + 1), row.x, textY, { ...bold, color: first ? c.accent : c.inkDim });
+    drawFitted(g, kit, String(i + 1), row.x, textY, rankW, { ...bold, color: first ? c.accent : c.inkDim });
     kit.drawTracked(g, kit.truncate(g, r.name, Math.max(1, nameW), { ...bold, family: theme.fonts.sans }), nameX, textY, { ...bold, family: theme.fonts.sans });
-    kit.drawTracked(g, values[i]!, row.x + row.w, textY, { ...bold, color: first ? c.accent : c.ink, align: 'right' });
+    drawFitted(g, kit, values[i]!, row.x + row.w, textY, vw + ts * 0.6, { ...bold, color: first ? c.accent : c.ink, align: 'right' });
     // The bar under the name: its share of the largest.
     g.save();
     g.fillStyle = first ? c.accent : c.inkFaint;

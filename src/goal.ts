@@ -5,7 +5,7 @@
  * or the last, the sum, the average… of a column.
  */
 import { defineWidget, t, type Box, type Graphics } from '@kiosko/sdk';
-import { formatNumber, fill, withUnit, type Ctx } from './draw.ts';
+import { drawFitted, formatNumber, fill, overhang, withUnit, type Ctx } from './draw.ts';
 import { L } from './i18n.ts';
 import { demoColumn, demoTable } from './demo.ts';
 import { sheetOf, TABLE, type SheetData } from './source.ts';
@@ -111,24 +111,37 @@ function drawGoal(g: Graphics, ctx: Ctx, v: GoalValue, o: Opts, box: Box): void 
   // The label, and the share of the goal on the right.
   const hs = Math.round(headH * 0.78);
   const head = { size: hs, family: theme.fonts.sans, color: c.inkDim, smallCaps: true, tracking: 0.6 };
-  const pct = st ? `${formatNumber(Math.round(st.part * 100), ctx.locale, 0)}%` : '';
+  // How wide a text paints, its ink included.
+  const inkW = (text: string, f: Parameters<typeof kit.measureTracked>[2]) => {
+    const o = overhang(g, kit, text, f);
+    return kit.measureTracked(g, text, f) + o.left + o.right;
+  };
+  let pct = st ? `${formatNumber(Math.round(st.part * 100), ctx.locale, 0)}%` : '';
   const pf = { ...head, family: theme.fonts.sansBold, color: st ? c[st.tone] : c.inkDim };
-  const pw = pct ? kit.measureTracked(g, pct, pf) : 0;
-  if (v.label) kit.drawTracked(g, kit.truncate(g, v.label, box.w - (pw ? pw + hs : 0), head), box.x, box.y + hs, head);
-  if (pct) kit.drawTracked(g, pct, box.x + box.w, box.y + hs, { ...pf, align: 'right' });
+  // The share a little smaller if it must; one that still doesn't fit (a value thousands of times
+  // its goal) is left out: the line and the bar under the number say it.
+  const pctRoom = v.label ? box.w * 0.6 : box.w;
+  while (pct && pf.size > Math.max(9, Math.round(hs * 0.7)) && inkW(pct, pf) > pctRoom) pf.size--;
+  if (pct && inkW(pct, pf) > pctRoom) pct = '';
+  const pw = pct ? inkW(pct, pf) : 0;
+  if (v.label) drawFitted(g, kit, v.label, box.x, box.y + hs, box.w - (pw ? pw + hs : 0), head);
+  if (pct) drawFitted(g, kit, pct, box.x + box.w, box.y + hs, pw, { ...pf, align: 'right' });
   // The number, as big as the room left allows.
   const top = box.y + headH + gap;
   const room = box.h - headH - gap - (lineH ? lineH + gap : 0) - (barH ? barH + gap : 0);
   if (v.value === undefined) {
     const msg = v.missing?.outside ? fill(ctx.t(W.outside), { where: v.missing.where, last: LAST_CELL }) : fill(ctx.t(W.noNumber), { where: v.missing?.where ?? '—' });
     const f = { size: Math.max(10, Math.min(28, Math.round(room * 0.3))), family: theme.fonts.sans, color: c.inkDim };
-    kit.drawTracked(g, kit.truncate(g, msg, box.w, f), box.x, top + room / 2 + f.size * 0.36, f);
+    drawFitted(g, kit, msg, box.x, top + room / 2 + f.size * 0.36, box.w, f);
     return;
   }
   const text = fmt(v.value);
   const big = { size: Math.round(room * 0.9), family: theme.fonts.sansBold, color: st?.tone === 'alert' ? c.alert : c.ink };
   big.size = Math.max(10, Math.min(big.size, kit.fitSize(g, text, box.w, big, 10)));
-  kit.drawTracked(g, text, box.x + (box.w - kit.measureTracked(g, text, big)) / 2, top + room / 2 + big.size * 0.36, big);
+  while (big.size > 10 && inkW(text, big) > box.w) big.size--;
+  // Centred by its ink, not its advance.
+  const ob = overhang(g, kit, text, big);
+  kit.drawTracked(g, text, box.x + (box.w - inkW(text, big)) / 2 + ob.left, top + room / 2 + big.size * 0.36, big);
   if (!st || v.goal === undefined) return;
   // "of 5,000 €" and what is left to it (or over it).
   const ls = Math.round(lineH * 0.72);
@@ -142,8 +155,8 @@ function drawGoal(g: Graphics, ctx: Ctx, v: GoalValue, o: Opts, box: Box): void 
   const rf = { ...lf, family: theme.fonts.sansBold, color: st.tone === 'accent' ? c.ink : c[st.tone] };
   const rw = Math.min(box.w * 0.6, kit.measureTracked(g, right, rf));
   const left = fill(ctx.t(o.goalIs === 'limit' ? W.limit : W.ofGoal), { goal: fmt(v.goal) });
-  kit.drawTracked(g, kit.truncate(g, left, box.w - rw - ls, lf), box.x, ly, lf);
-  kit.drawTracked(g, kit.truncate(g, right, rw + 1, rf), box.x + box.w, ly, { ...rf, align: 'right' });
+  drawFitted(g, kit, left, box.x, ly, box.w - rw - ls, lf);
+  drawFitted(g, kit, right, box.x + box.w, ly, rw + 1, { ...rf, align: 'right' });
   // The bar.
   const by = box.y + box.h - barH;
   g.save();
