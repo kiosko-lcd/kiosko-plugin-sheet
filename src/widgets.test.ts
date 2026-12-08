@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import type { Theme } from '@kiosko/sdk';
 import { renderWidget } from '@kiosko/sdk/testing';
 import plugin from './index.ts';
 import { goal, goalValue, standing } from './goal.ts';
@@ -11,6 +12,7 @@ import { demoTable } from './demo.ts';
 import { TABLE, type SheetData } from './source.ts';
 import { parseCsv, toTable } from './table.ts';
 import { readXlsx } from './xlsx.ts';
+import { PANEL_FONTS, panelTheme } from './test-helpers.ts';
 
 const now = Date.UTC(2026, 11, 9, 10, 47);
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -143,7 +145,8 @@ const LOCALES = ['en', 'es', 'de', 'zh-CN', 'zh-TW'];
 const SIZES = [{ w: 160, h: 90 }, { w: 200, h: 120 }, { w: 320, h: 240 }, { w: 160, h: 400 }];
 const BIG = [{ w: 1920, h: 462 }, { w: 600, h: 800 }];
 
-test('every widget, at every size and language, with the demo and with real data, paints inside its box', () => {
+/** Where the widgets paint outside their box, with the system's fonts or with the given theme's. */
+function spills(theme: (id: string) => string | Theme = (id) => id): string[] {
   const problems: string[] = [];
   const long: SheetData = { ...demo, rows: demo.rows.map((r, i) => [`${r[0]} ${'Fernández-Villaverde'.repeat(i % 2)}`, 123456789.123 * (i + 1), r[2] ?? null, r[3] ?? null]) };
   for (const w of plugin.widgets ?? []) {
@@ -159,14 +162,24 @@ test('every widget, at every size and language, with the demo and with real data
         ['long', { [TABLE]: long }, { suffix: ' km/h', prefix: 'US$', goal: 99, label: 'A very long label for a number with a goal' }],
       ];
       for (const [label, sources, options] of runs) {
-        const r = renderWidget(w, { now, size, locale, sources, ...(options ? { options } : {}), theme: size.w === 600 ? 'ink' : 'midnight' });
+        const r = renderWidget(w, { now, size, locale, sources, ...(options ? { options } : {}), theme: theme(size.w === 600 ? 'ink' : 'midnight') });
         const where = `${w.id} ${size.w}×${size.h} ${locale} ${label}`;
         if (r.error) problems.push(`${where}: ${r.error}`);
         else if (r.outside > 0) problems.push(`${where}: ${r.outside} px outside`);
       }
     }
   }
-  assert.deepEqual(problems, []);
+  return problems;
+}
+
+test('every widget, at every size and language, with the demo and with real data, paints inside its box', () => {
+  assert.deepEqual(spills(), []);
+});
+
+// Text is kept in by its ink, not its advance (a "T" or an "A" paints before its start in some
+// fonts), and a share of the goal that can't fit is left out rather than painted past the tile.
+test('and with the panel’s own fonts, the same on every system', { skip: PANEL_FONTS ? false : 'DejaVu not found' }, () => {
+  assert.deepEqual(spills(panelTheme), []);
 });
 
 test('a cell past the part kept says so, instead of "no number"; a label column with numbers in it is not the value', () => {

@@ -4,7 +4,7 @@
  * right in the screen's language, and "+N more" for the rest.
  */
 import { defineWidget, drawEmpty, drawMore, listLayout, listOptions, t, type Box, type Graphics } from '@kiosko/sdk';
-import { cellText, isYearColumn, numeric, type Ctx } from './draw.ts';
+import { cellText, inkReach, isYearColumn, numeric, type Ctx } from './draw.ts';
 import { columnChoice } from './goal.ts';
 import { L } from './i18n.ts';
 import { demoColumn, demoTable } from './demo.ts';
@@ -99,6 +99,15 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
   const ref = { size: 100, family: theme.fonts.sans, color: c.ink };
   const natural = wanted.map((i) => ({ i, head: kit.measureTracked(g, s.columns[i]!, head), cell: Math.max(0, ...texts.get(i)!.map((x) => kit.measureTracked(g, x, ref))) / 100 }));
   const widthAt = (ts: number) => natural.reduce((sum, col, k) => sum + Math.max(col.head, col.cell * ts) + (k ? Math.round(ts * 0.8) : 0), 0);
+  // Room at each block's edges for how far the letters' ink can reach past them (a "T" or an "A"
+  // before its start in some fonts): the names in small caps, the cells at the text's size.
+  const names = wanted.map((i) => s.columns[i]!.toUpperCase()).join('');
+  const cells = [...texts.values()].map((x) => x.join('')).join('');
+  const edges = (ts: number) => {
+    const a = inkReach(g, names, head.family, head.size);
+    const b = inkReach(g, cells, theme.fonts.sans, ts);
+    return { left: Math.max(a.left, b.left), right: Math.max(a.right, b.right), both: Math.max(a.left, b.left) + Math.max(a.right, b.right) };
+  };
   // One block, or more side by side when all the columns still fit and the rows gain.
   const total = o.rows > 0 ? Math.min(o.rows, rows.length) : rows.length;
   const gap = Math.round(Math.max(12, box.w * 0.025));
@@ -107,7 +116,7 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
   for (let k = 2; k <= MAX_BLOCKS && k <= total; k++) {
     const w = (box.w - (k - 1) * gap) / k;
     const p = listLayout({ x: box.x, y: body.y, w, h: body.h }, Math.ceil(rows.length / k), { ...o, rows: o.rows > 0 ? Math.ceil(o.rows / k) : 0 }, SPEC);
-    if (widthAt(p.textSize) > w) break;
+    if (widthAt(p.textSize) > w - edges(p.textSize).both) break;
     const shown = Math.min(total, k * p.shown);
     const before = Math.min(total, n * plan.shown);
     if (shown > before || (shown === before && p.textSize > plan.textSize)) {
@@ -118,6 +127,7 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
   const blockW = (box.w - (n - 1) * gap) / n;
   const ts = plan.textSize;
   const font = { size: ts, family: theme.fonts.sans, color: c.ink };
+  const ink = edges(ts);
   let shownAll = 0;
   for (let b = 0; b < n; b++) {
     const from = b * plan.shown;
@@ -125,8 +135,8 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
     if (!part.length) break;
     shownAll += part.length;
     const x0 = box.x + b * (blockW + gap);
-    const cols = fitColumns(g, ctx, s, wanted, part, (i) => texts.get(i)!.slice(from, from + part.length), blockW, ts, head, font);
-    let x = x0;
+    const cols = fitColumns(g, ctx, s, wanted, part, (i) => texts.get(i)!.slice(from, from + part.length), blockW - ink.both, ts, head, font);
+    let x = x0 + ink.left;
     for (const col of cols) {
       const name = kit.truncate(g, s.columns[col.i]!, col.w, head);
       kit.drawTracked(g, name, col.right ? x + col.w : x, box.y + head.size, { ...head, ...(col.right ? { align: 'right' as const } : {}) });
