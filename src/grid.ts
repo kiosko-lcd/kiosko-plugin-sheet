@@ -88,7 +88,7 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
   const c = theme.colors;
   const rows = sortedRows(s, o.sortBy, o.order, ctx.locale);
   if (!rows.length) return drawEmpty(g, ctx, ctx.t(W.noRows));
-  const headH = Math.round(Math.max(12, Math.min(30, box.h * 0.12)));
+  const headH = Math.round(Math.max(12, Math.min(box.h * 0.12, Math.max(30, Math.min(box.h * 0.05, box.w * 0.04)))));
   const head = { size: Math.round(headH * 0.72), family: theme.fonts.sansBold, color: c.inkDim, smallCaps: true, tracking: 0.4 };
   const body = { y: box.y + headH + 2, h: box.h - headH - 2 };
   const wanted = shownColumns(s, o.columns);
@@ -125,7 +125,9 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
     }
   }
   const blockW = (box.w - (n - 1) * gap) / n;
-  const ts = plan.textSize;
+  // In tall rows, text a little smaller rather than a column less.
+  let ts = plan.textSize;
+  while (ts > 20 && widthAt(ts) > blockW - edges(ts).both) ts--;
   const font = { size: ts, family: theme.fonts.sans, color: c.ink };
   const ink = edges(ts);
   let shownAll = 0;
@@ -136,6 +138,10 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
     shownAll += part.length;
     const x0 = box.x + b * (blockW + gap);
     const cols = fitColumns(g, ctx, s, wanted, part, (i) => texts.get(i)!.slice(from, from + part.length), blockW - ink.both, ts, head, font);
+    // What the columns leave goes between them, so the table spans its block.
+    const colGap = Math.round(ts * 0.8);
+    const used = cols.reduce((sum, col) => sum + col.w + colGap, -colGap);
+    const spare = cols.length > 1 ? Math.max(0, blockW - ink.both - used) / (cols.length - 1) : 0;
     let x = x0 + ink.left;
     for (const col of cols) {
       const name = kit.truncate(g, s.columns[col.i]!, col.w, head);
@@ -145,7 +151,7 @@ function drawTable(g: Graphics, ctx: Ctx, s: SheetData, o: Opts, box: Box): void
         const y = row.y + (row.h + ts * 0.7) / 2;
         kit.drawTracked(g, kit.truncate(g, text, col.w, font), col.right ? x + col.w : x, y, { ...font, ...(col.right ? { align: 'right' as const } : {}) });
       });
-      x += col.w + Math.round(ts * 0.8);
+      x += col.w + colGap + spare;
     }
     // A faint line under the names.
     g.save();

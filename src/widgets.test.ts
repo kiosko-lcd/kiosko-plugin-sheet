@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import type { Theme } from '@kiosko/sdk';
+import * as kit from '@loksly/lcd-canvas-kit';
+import { createBaseContext, themeById, type Theme } from '@kiosko/sdk';
 import { renderWidget } from '@kiosko/sdk/testing';
+import { createCanvas } from '@napi-rs/canvas';
 import plugin from './index.ts';
 import { goal, goalValue, standing } from './goal.ts';
 import { sortedRows, shownColumns, table } from './grid.ts';
@@ -130,6 +132,19 @@ test('on a wide bar the rows go in blocks side by side, each with its column nam
   // A narrow card: one block.
   const card = renderWidget(table, { now, size: { w: 320, h: 240 }, locale: 'en', sources: { [TABLE]: eu }, options });
   assert.equal(card.texts.filter((t) => t === 'Country').length, 1);
+});
+
+test('the columns span the tile: the first at its left edge, the last at its right one', () => {
+  for (const [w, h] of [[460, 230], [760, 410], [1880, 1010], [440, 410]] as const) {
+    const canvas = createCanvas(w, h);
+    const theme = themeById('midnight');
+    const g = canvas.getContext('2d');
+    const ctx = { ...createBaseContext({ now, locale: 'en' }), kit, theme, fonts: theme.fonts, box: { x: 0, y: 0, w, h }, options: { ...table.options!.default, columns: ['Team', 'Raised'] }, sources: { [TABLE]: demo } };
+    const at: { text: string; x: number }[] = [];
+    table.render(g as never, { ...ctx, kit: { ...kit, drawTracked: (...a: Parameters<typeof kit.drawTracked>) => (at.push({ text: a[1], x: a[2] }), kit.drawTracked(...a)) } } as never);
+    const [first, last] = [at.find((t) => t.text === 'Team'), at.filter((t) => t.text === 'Raised').at(-1)];
+    assert.ok(first && last && first.x <= 3 && last.x >= w - 4, `${w}x${h}: ${first?.x}..${last?.x}`);
+  }
 });
 
 test('nothing to show: an empty tile (no sheet yet), or “no rows”', () => {
