@@ -9,7 +9,7 @@
     "zh-Hans": "电子表格",
     "zh-Hant": "試算表"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": {
     "en": "A Google Sheet, an Excel or CSV file, on the web or on this computer, as a big number with its goal, a short table or a ranking. No account needed for Google Sheets shared by link.",
     "es": "Una hoja de Google Sheets, un Excel o un CSV, en la web o en este equipo, como cifra grande con su objetivo, tabla corta o clasificación. Sin cuenta para las hojas de Google compartidas por enlace.",
